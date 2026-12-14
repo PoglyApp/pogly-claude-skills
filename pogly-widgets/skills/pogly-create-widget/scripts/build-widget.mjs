@@ -9,9 +9,11 @@
 //              chatIntegration?, chatChannel?, chatEvents?,
 //              kickIntegration?, kickChannel?, kickEvents?,
 //              streamerBotIntegration?, streamerBotHost?, streamerBotPort?,
-//              streamerBotAuthEnabled?, streamerBotAuthKey?,
+//              streamerBotAuthEnabled?, streamerBotAuthKey?, scriptModule?,
 //              storageAcknowledged? (build-only: the user acknowledged per-browser storage; stripped) }
 // Variable objects use the same properties as the export format (variableName, variableType, ...).
+// The output follows Pogly's own export: variables before the integration fields, a multiselect's
+// selection as a real string array, and the integration fields only for enabled integrations.
 //
 // Exit 0 on success (warnings allowed), 1 on errors. Fix errors and rerun; judge warnings.
 
@@ -57,7 +59,7 @@ const KNOWN_META = new Set([
   "chatIntegration", "chatChannel", "chatEvents",
   "kickIntegration", "kickChannel", "kickEvents",
   "streamerBotIntegration", "streamerBotHost", "streamerBotPort",
-  "streamerBotAuthEnabled", "streamerBotAuthKey",
+  "streamerBotAuthEnabled", "streamerBotAuthKey", "scriptModule",
   "storageAcknowledged",
 ]);
 for (const k of Object.keys(meta)) {
@@ -66,16 +68,23 @@ for (const k of Object.keys(meta)) {
 if (!meta.widgetName || typeof meta.widgetName !== "string") errors.push("widgetName must be a non-empty string");
 for (const k of ["widgetWidth", "widgetHeight"]) {
   if (typeof meta[k] !== "number" || !(meta[k] > 0)) errors.push(`${k} must be a positive number (not a string)`);
+  else if (!Number.isInteger(meta[k]) || meta[k] > 4096) warnings.push(`${k} ${meta[k]}: expected a whole number of pixels up to 4096 (the marketplace review flags anything else)`);
+}
+for (const k of ["chatIntegration", "kickIntegration", "streamerBotIntegration", "streamerBotAuthEnabled", "scriptModule"]) {
+  if (meta[k] !== undefined && typeof meta[k] !== "boolean") errors.push(`${k} must be a boolean`);
 }
 const variables = Array.isArray(meta.variables) ? meta.variables : (errors.push("variables must be an array"), []);
 
 // ---- variables ----
+const TYPE_NAMES = {
+  1: "string", 2: "boolean", 3: "toggle", 4: "color", 5: "media", 6: "button",
+  7: "slider", 8: "dropdown", 9: "datetime", 10: "counter", 11: "list", 12: "multiselect",
+};
 const RESERVED = new Set(["is_overlay", "widget_width", "widget_height", "channel_name", "platform"]);
-const LIVE_OK = new Set([1, 2, 4, 7, 8, 9, 10, 11, 12]);
 const DATE_FORMATS = new Set(["raw", "iso", "unix", "unix_ms", "date", "time", "locale"]);
 const LIST_FORMATS = new Set(["json", "csv", "lines"]);
 const VAR_PROPS = new Set([
-  "variableName", "variableType", "variableValue", "variableLive", "variableDescription",
+  "variableName", "variableType", "variableValue", "variableLive", "variableHideInDetails", "variableDescription",
   "variableMin", "variableMax", "variableStep", "variableSteps", "variableOptions",
   "variableDateFormat", "variableListFormat",
 ]);
@@ -89,28 +98,50 @@ for (const v of variables) {
   if (RESERVED.has(n)) errors.push(`${label}: reserved name (auto-provided by the compiler)`);
   if (seenNames.has(n)) errors.push(`${label}: duplicate name`);
   seenNames.add(n);
+  // variablePulse is Pogly's runtime press counter for buttons, never authored config.
+  if (v.variablePulse !== undefined) { delete v.variablePulse; notes.push(`${label}: removed variablePulse (a runtime counter Pogly maintains itself)`); }
   for (const k of Object.keys(v)) if (!VAR_PROPS.has(k)) warnings.push(`${label}: unknown property "${k}"`);
+  for (const k of ["variableLive", "variableHideInDetails"]) {
+    if (v[k] !== undefined && typeof v[k] !== "boolean") errors.push(`${label}: ${k} must be a boolean`);
+  }
+  if (v.variableDescription !== undefined && typeof v.variableDescription !== "string") errors.push(`${label}: variableDescription must be a string`);
 
   const t = v.variableType;
   if (!Number.isInteger(t) || t < 1 || t > 12) { errors.push(`${label}: variableType must be an integer 1..12`); continue; }
+  const tn = `type ${t} (${TYPE_NAMES[t]})`;
 
-  // value typing: booleans for 2/3, strings for everything else
+  // value typing: booleans for 2/3, a real string array for 12 (what Pogly's export writes), a
+  // JSON array string for 11, strings for everything else
   if (t === 2 || t === 3) {
     if (v.variableValue === "true" || v.variableValue === "false") {
       v.variableValue = v.variableValue === "true";
       notes.push(`${label}: coerced variableValue to a real boolean`);
     }
-    if (typeof v.variableValue !== "boolean") errors.push(`${label}: variableValue must be a boolean for types 2/3`);
+    if (typeof v.variableValue !== "boolean") errors.push(`${label}: variableValue must be a boolean for ${tn}`);
+  } else if (t === 11 || t === 12) {
+    let arr = v.variableValue;
+    if (typeof arr === "string") {
+      try { arr = arr.trim() === "" ? [] : JSON.parse(arr); } catch { arr = null; }
+    }
+    if (!Array.isArray(arr) || arr.some((x) => typeof x !== "string")) {
+      errors.push(`${label}: variableValue must be an array of strings for ${tn}`);
+    } else if (t === 12) {
+      if (!Array.isArray(v.variableValue)) notes.push(`${label}: converted variableValue to a real string array (multiselect export format)`);
+      v.variableValue = arr;
+    } else {
+      if (Array.isArray(v.variableValue)) notes.push(`${label}: converted variableValue to a JSON array string (list export format)`);
+      v.variableValue = JSON.stringify(arr);
+    }
   } else if (typeof v.variableValue === "number") {
     v.variableValue = String(v.variableValue);
     notes.push(`${label}: coerced numeric variableValue to a string`);
   } else if (typeof v.variableValue !== "string") {
-    errors.push(`${label}: variableValue must be a string`);
+    errors.push(`${label}: variableValue must be a string for ${tn}`);
   }
 
   // live rules
   if (v.variableLive === true) {
-    if (t === 3 || t === 5) errors.push(`${label}: type ${t} can never be live`);
+    if (t === 3 || t === 5) errors.push(`${label}: ${tn} can never be live`);
     else anyLive = true;
   }
   if (t === 6) {
@@ -118,20 +149,28 @@ for (const v of variables) {
     anyLive = true;
   }
   if ((t === 7 || t === 10 || t === 12) && v.variableLive !== true) {
-    warnings.push(`${label}: type ${t} is expected to be live; set variableLive true unless a restart on change is intended`);
+    warnings.push(`${label}: ${tn} is expected to be live; set variableLive true unless a restart on change is intended`);
+  }
+  // The details panel lists only toggles, live variables and counters; hiding anything else is a no-op.
+  if (v.variableHideInDetails === true && !(t === 3 || t === 6 || t === 10 || v.variableLive === true)) {
+    warnings.push(`${label}: variableHideInDetails has no effect, the details panel only lists toggles, counters and live variables`);
   }
 
   // type-specific shape
   if (t === 4 && typeof v.variableValue === "string" && !/^#[0-9a-fA-F]{3,8}$/.test(v.variableValue)) {
     warnings.push(`${label}: color default "${v.variableValue}" is not a hex code`);
   }
+  if (t === 5 && typeof v.variableValue === "string" && v.variableValue.length > 50000) {
+    warnings.push(`${label}: media default is ${Math.round(v.variableValue.length / 1024)} KB; an embedded data URI eats into the 200,000-char marketplace cap, prefer "" and let the user pick it`);
+  }
   if (t === 7) {
     for (const k of ["variableMin", "variableMax", "variableStep"]) {
       if (v[k] !== undefined && typeof v[k] !== "number") errors.push(`${label}: ${k} must be a number`);
     }
-    if (typeof v.variableMin === "number" && typeof v.variableMax === "number" && v.variableMin >= v.variableMax) {
-      errors.push(`${label}: variableMin must be below variableMax`);
-    }
+    const min = v.variableMin ?? 0, max = v.variableMax ?? 100, step = v.variableStep ?? 1, val = Number(v.variableValue);
+    if (typeof min === "number" && typeof max === "number" && min >= max) errors.push(`${label}: variableMin must be below variableMax`);
+    if (typeof step === "number" && !(step > 0)) errors.push(`${label}: variableStep must be above 0`);
+    if (v.variableValue !== "" && Number.isFinite(val) && (val < min || val > max)) errors.push(`${label}: default ${val} is outside ${min}..${max}`);
   }
   if (t === 10) {
     if (v.variableStep !== undefined) warnings.push(`${label}: counters ignore variableStep (use variableSteps)`);
@@ -150,17 +189,13 @@ for (const v of variables) {
   if (t === 8 && Array.isArray(v.variableOptions) && v.variableValue && !v.variableOptions.includes(v.variableValue)) {
     warnings.push(`${label}: default "${v.variableValue}" is not one of the options`);
   }
-  if (t === 11 || t === 12) {
-    try {
-      const arr = JSON.parse(v.variableValue);
-      if (!Array.isArray(arr) || arr.some((x) => typeof x !== "string")) throw new Error("not a string array");
-      if (t === 12 && Array.isArray(v.variableOptions)) {
-        for (const x of arr) if (!v.variableOptions.includes(x)) warnings.push(`${label}: default tick "${x}" is not one of the options`);
-      }
-    } catch {
-      errors.push(`${label}: variableValue must be a JSON array string like "[\\"a\\",\\"b\\"]"`);
-    }
-    if (v.variableListFormat !== undefined && !LIST_FORMATS.has(v.variableListFormat)) errors.push(`${label}: bad variableListFormat`);
+  if (t === 12 && Array.isArray(v.variableValue) && Array.isArray(v.variableOptions)) {
+    for (const x of v.variableValue) if (!v.variableOptions.includes(x)) warnings.push(`${label}: default tick "${x}" is not one of the options`);
+    // Pogly keeps the selection in the authored option order whatever the click order.
+    v.variableValue = v.variableOptions.filter((o) => v.variableValue.includes(o));
+  }
+  if ((t === 11 || t === 12) && v.variableListFormat !== undefined && !LIST_FORMATS.has(v.variableListFormat)) {
+    errors.push(`${label}: bad variableListFormat`);
   }
   if (t === 9) {
     if (v.variableDateFormat !== undefined && !DATE_FORMATS.has(v.variableDateFormat)) errors.push(`${label}: bad variableDateFormat`);
@@ -195,6 +230,29 @@ scan(/<a\b[^>]*\bdownload\b/i, "download links are a hard refusal", ["body", "he
 scan(/addEventListener\s*\(\s*["'`]message["'`]/, "do not add your own message listener; the compiler injects one and calls onLiveVariableUpdate", ["script"]);
 scan(/\.(innerHTML|outerHTML)\s*[+]?=[^;\n]*\{[A-Za-z_]/, "variable value flows into innerHTML (unsanitised)", ["script"]);
 scan(/insertAdjacentHTML\s*\([^)]*\{[A-Za-z_]/, "variable value flows into insertAdjacentHTML (unsanitised)", ["script"]);
+scan(/(?<![\w$.])import\s*\(/, "dynamic import() is a hard refusal", ["script", "header", "body"]);
+
+// ---- module scripts ----
+// scriptModule compiles the script tab to <script type="module">; without it a static import is a
+// SyntaxError that kills the whole script.
+const STATIC_IMPORT = /(?:^|[\n;])\s*import\s+(?:[\w$*{}\s,]+\s+from\s*)?["'`]/;
+if (meta.scriptModule === true) {
+  if (!STATIC_IMPORT.test(script) && !/\bawait\b/.test(script)) warnings.push("scriptModule is on but the script has no import or top-level await; a classic script is the default");
+  for (const m of script.matchAll(/\bimport\s*\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+    warnings.push(`script: write "import { ${m[1]} }" with spaces; {${m[1]}} is placeholder syntax and gets substituted if a variable of that name exists`);
+  }
+} else if (STATIC_IMPORT.test(script)) {
+  errors.push('script: static import needs "scriptModule": true in meta.json (or load the library as a pinned <script src> in the header)');
+}
+
+// npm CDNs serve whatever a bare or ranged version resolves to today, so the code can change
+// after the user imports (or a reviewer approves) the widget. Same pattern the marketplace review uses.
+for (const s of ["header", "script", "style", "body"]) {
+  for (const m of allCode[s].matchAll(/(?:https?:)?\/\/(?:(?:cdn|fastly)\.jsdelivr\.net\/npm\/|unpkg\.com\/|esm\.sh\/(?:v\d+\/)?|esm\.run\/|cdn\.skypack\.dev\/|ga\.jspm\.io\/npm:)((?:@[^/@"'`\s]+\/)?[^/@"'`\s>)?]+)(@[^/"'`\s>)?]+)?/gi)) {
+    const version = m[2]?.slice(1) ?? "";
+    if (!/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) errors.push(`${s}: "${m[0]}" is not pinned to an exact x.y.z version`);
+  }
+}
 
 // ---- browser storage (acknowledged use only) ----
 // The iframe is same-origin with the host app, so storage is the installer's storage (session
@@ -248,7 +306,7 @@ for (const m of script.matchAll(/new\s+WebSocket\s*\(\s*(["'`])([^"'`]*)\1/g)) {
 if (/new\s+WebSocket\s*\(\s*[^"'`]/.test(script)) warnings.push("script: WebSocket with a non-literal URL; the host must be a fixed allowed public chat API");
 const KNOWN_HOSTS = [
   "api.open-meteo.com", "geocoding-api.open-meteo.com", "kick.com",
-  "fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com",
+  "fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "esm.sh",
 ];
 for (const m of (script + "\n" + header).matchAll(/https?:\/\/([^\/"'`\s]*)/g)) {
   const host = m[1];
@@ -309,7 +367,9 @@ const CHAT_PLATFORMS = [
     },
   },
 ];
-const definedCallbacks = new Set([...script.matchAll(/function\s+(onTwitch\w+|onKick\w+|onStreamerBot\w+)\b/g)].map((m) => m[1]));
+// The injected listeners look callbacks up by name, so they must be top-level declarations.
+const definedCallbacks = new Set([...script.matchAll(/(?:function\s+|(?:const|let|var)\s+)(onTwitch\w+|onKick\w+|onStreamerBot\w+)\b/g)].map((m) => m[1]));
+const integration = {}; // the fields written to the import JSON, in Pogly's export order
 for (const p of CHAT_PLATFORMS) {
   if (meta[p.enabledKey] === true) {
     // omitted channel = the host follows the overlay's configured channel (the normal case)
@@ -332,26 +392,47 @@ for (const p of CHAT_PLATFORMS) {
         const ev = Object.entries(p.events).find(([, c]) => c === cb)?.[0];
         if (ev && !events.includes(ev)) warnings.push(`${cb} defined but event "${ev}" is not in ${p.eventsKey}; it will never fire`);
       }
+      // Pogly's export always writes the event list (catalog order) when the integration is on.
+      integration[p.enabledKey] = true;
+      integration[p.eventsKey] = Object.keys(p.events).filter((ev) => events.includes(ev));
+      if (meta[p.channelKey] !== undefined) integration[p.channelKey] = meta[p.channelKey];
     }
   } else {
     for (const cb of definedCallbacks) {
       if (cb.startsWith(p.prefix)) errors.push(`${cb} defined but ${p.enabledKey} is not enabled; it will never fire`);
     }
+    for (const k of [p.channelKey, p.eventsKey]) {
+      if (meta[k] !== undefined) warnings.push(`${k} dropped: ${p.enabledKey} is not enabled`);
+    }
   }
 }
 if (meta.streamerBotIntegration === true) {
   if (meta.streamerBotHost !== undefined && meta.streamerBotHost !== "127.0.0.1") errors.push("streamerBotHost is locked to 127.0.0.1");
+  if (meta.streamerBotPort !== undefined && !(Number.isInteger(meta.streamerBotPort) && meta.streamerBotPort > 0 && meta.streamerBotPort < 65536)) errors.push("streamerBotPort must be a port number");
+  if (meta.streamerBotAuthEnabled === true && typeof meta.streamerBotAuthKey !== "string") errors.push("streamerBotAuthEnabled needs a streamerBotAuthKey string");
   if (!definedCallbacks.has("onStreamerBotEvent")) warnings.push("streamerBotIntegration enabled but onStreamerBotEvent is not defined");
-  if (meta.streamerBotAuthKey && meta.streamerBotAuthEnabled !== true) warnings.push("streamerBotAuthKey set without streamerBotAuthEnabled");
+  if (meta.streamerBotAuthKey && meta.streamerBotAuthEnabled !== true) warnings.push("streamerBotAuthKey dropped: streamerBotAuthEnabled is not true");
   if (/_sbClient\s*\.\s*on\s*\(/.test(script)) errors.push("do not call _sbClient.on(...); filter inside onStreamerBotEvent");
   if (/new\s+StreamerbotClient/.test(script)) errors.push("do not construct StreamerbotClient; _sbClient is injected");
+  integration.streamerBotIntegration = true;
+  integration.streamerBotHost = "127.0.0.1";
+  integration.streamerBotPort = meta.streamerBotPort ?? 8080;
+  if (meta.streamerBotAuthEnabled === true) {
+    integration.streamerBotAuthEnabled = true;
+    integration.streamerBotAuthKey = meta.streamerBotAuthKey;
+    notes.push("streamer.bot auth key is stored in plain text in the import JSON (and stripped on marketplace publish); tell the user not to share it");
+  }
 } else {
   for (const cb of definedCallbacks) {
     if (cb.startsWith("onStreamerBot")) errors.push(`${cb} defined but streamerBotIntegration is not enabled; it will never fire`);
   }
+  for (const k of ["streamerBotHost", "streamerBotPort", "streamerBotAuthEnabled", "streamerBotAuthKey"]) {
+    if (meta[k] !== undefined) warnings.push(`${k} dropped: streamerBotIntegration is not enabled`);
+  }
 }
+if (meta.scriptModule === true) integration.scriptModule = true;
 
-// ---- assemble ----
+// ---- assemble (same key order as Pogly's export) ----
 const out = {
   widgetName: meta.widgetName,
   widgetWidth: meta.widgetWidth,
@@ -360,18 +441,22 @@ const out = {
   bodyTag: body,
   styleTag: style,
   scriptTag: script,
+  variables: variables.map((v) => {
+    const clean = {};
+    for (const k of VAR_PROPS) if (v[k] !== undefined) clean[k] = v[k];
+    return clean;
+  }),
+  ...integration,
 };
-for (const k of ["chatIntegration", "chatChannel", "chatEvents", "kickIntegration", "kickChannel", "kickEvents", "streamerBotIntegration", "streamerBotHost", "streamerBotPort", "streamerBotAuthEnabled", "streamerBotAuthKey"]) {
-  if (meta[k] !== undefined) out[k] = meta[k];
-}
-out.variables = variables.map((v) => {
-  const clean = {};
-  for (const k of VAR_PROPS) if (v[k] !== undefined) clean[k] = v[k];
-  return clean;
-});
 
-const json = JSON.stringify(out);
-if (json.length > 200000) warnings.push(`import JSON is ${json.length} chars; the cap is 200,000`);
+// The import tab runs unescape() on the pasted text before JSON.parse, so a literal "%60" (say
+// `s%60` in a modulo) would turn into a backtick. Every % that unescape would decode is written
+// as the JSON escape % instead, which unescape leaves alone and JSON.parse turns back into %.
+const raw = JSON.stringify(out);
+const json = raw.replace(/%(?=[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})/g, "\\u0025");
+if (json !== raw) notes.push("escaped %XX sequences as \\u0025 so the import tab's unescape() cannot decode them");
+if (JSON.stringify(JSON.parse(unescape(json))) !== raw) errors.push("internal: the import JSON does not survive the import tab's unescape() + JSON.parse round trip");
+if (json.length > 200000) warnings.push(`import JSON is ${json.length} chars: it still imports, but the marketplace rejects submissions over 200,000 chars`);
 // Chat rendering breaks on very large pasted blocks; SKILL.md switches to file delivery there.
 if (json.length > 20000) notes.push(`import JSON is ${json.length} chars: too large to paste into chat, deliver widget.json as a file (SKILL.md output rules)`);
 

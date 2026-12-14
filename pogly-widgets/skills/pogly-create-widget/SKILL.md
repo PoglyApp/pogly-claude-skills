@@ -44,9 +44,10 @@ if they accept the caveat.
    - **Variables**: everything a non-technical editor might want to change becomes one
      (texts, colors, fonts, sizes, thresholds, channel names, locations). Choose the type
      that gives the best control, not string-for-everything: color 4, on/off 2, pick-one 8,
-     numeric range 7, count 10, moment in time 9, list of entries 11, tick-several 12.
+     numeric range 7, count 10, moment in time 9, list of entries 11, tick-several 12, an
+     image, emote, sound or video the user picks from their library 5.
    - **Interactivity**: the overlay ignores the mouse, so anything "clickable" is really a
-     variable the editor drives from the controls or Details panel (or a hotkey). A
+     variable the editor drives from the Details panel, a control-panel deck or a hotkey. A
      momentary action is a button (6); a persistent number is a counter (10, also how a
      value survives restarts and streams); an intentional restart is a toggle (3).
    - **Live or not**: mark a variable live when changing it mid-stream must not reset
@@ -59,10 +60,11 @@ if they accept the caveat.
 
 3. Write the sections into a temporary working directory (the session scratchpad where one
    exists, any temp directory otherwise):
-   `meta.json` (name, numeric width/height, variables, integration fields), `body.html`,
-   `style.css`, `script.js`, and `header.html` only when loading fonts or a pinned CDN
-   library. Inner code only, no wrapper tags. Write the code the way the stopwatch example
-   is written: minimal, direct, no defensive guards, no features beyond the request.
+   `meta.json` (name, numeric width/height, variables, integration fields, `scriptModule`
+   only when importing an ES module), `body.html`, `style.css`, `script.js`, and
+   `header.html` only when loading fonts or a pinned CDN library. Inner code only, no wrapper
+   tags. Write the code the way the stopwatch example is written: minimal, direct, no
+   defensive guards, no features beyond the request.
 
 4. Compile and validate (Node 18+; the script lives in this skill's own directory, whose
    base path is stated when the skill loads):
@@ -123,10 +125,11 @@ becomes the file path line instead, as described above>
 
 <only what the user must know or do: chat connects on the platform set in Owner Settings,
 and a second platform needs its channel override set in the widget's integrations tab; the
-IDE's chat simulation can test the handlers without going live; run Streamer.bot on the
-streaming PC; how often external data refreshes; which hotkeys are worth binding; when
-storage was acknowledged, that stored values live per browser and can differ between the
-overlay and each editor>
+IDE's simulate tab can test the handlers without going live; run Streamer.bot on the
+streaming PC; pick the image or sound for each media variable in the controls tab, and mark
+an audio widget "always loaded" if it sits off screen; how often external data refreshes;
+which hotkeys are worth binding; when storage was acknowledged, that stored values live per
+browser and can differ between the overlay and each editor>
 ````
 
 In the Live column always use one of: `yes, updates instantly` (live), `always live`

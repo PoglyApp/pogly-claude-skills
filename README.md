@@ -7,9 +7,9 @@ Currently one skill:
 
 - **pogly-create-widget**: describe the widget you want in plain language, get back a
   paste-ready widget import JSON plus a guide to its variables. Claude designs the widget
-  (layout, variables, live updates, Twitch chat or Streamer.bot integration when needed),
-  compiles it with a bundled validator, and hands you a single JSON string for the widget
-  IDE's import tab.
+  (layout, variables, live updates, Twitch or Kick chat or Streamer.bot integration when
+  needed), compiles it with a bundled validator, and hands you a single JSON string for the
+  widget IDE's import tab.
 
 ```
 please make me a widget which shows the weather based on the locale that I choose
@@ -54,9 +54,9 @@ widgets can do.
 ## Safety
 
 Widgets run inside OBS browser sources on live streams, so the skill refuses to generate
-code that could freeze an overlay or leak data (dialogs, eval, storage access, requests to
-unknown servers), and its validator enforces the same rules mechanically. Still review what
-you import, like anything you put on stream.
+code that could freeze an overlay or leak data (dialogs, eval, reading browser storage the
+widget did not write, requests to unknown servers), and its validator enforces the same rules
+mechanically. Still review what you import, like anything you put on stream.
 
 ## License
 
